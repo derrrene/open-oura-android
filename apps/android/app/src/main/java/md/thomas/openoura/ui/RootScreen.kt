@@ -49,8 +49,8 @@ fun RootScreen(
     ring: RingSync,
     syncBusy: Boolean,
     recentlySynced: Boolean,
+    onOpenMenu: () -> Unit,
     onOpenSync: () -> Unit,
-    onOpenProfile: () -> Unit,
     onOpenDay: (String, Boolean) -> Unit,
     onOpenAllDays: () -> Unit,
     onOpenSleepDebt: () -> Unit,
@@ -71,8 +71,7 @@ fun RootScreen(
                 progress = vm.modelProgress,
                 syncBusy = syncBusy,
                 recentlySynced = recentlySynced,
-                onOpenSync = onOpenSync,
-                onOpenProfile = onOpenProfile,
+                onOpenMenu = onOpenMenu,
             )
         }
 
@@ -336,8 +335,7 @@ private fun Header(
     progress: String?,
     syncBusy: Boolean,
     recentlySynced: Boolean,
-    onOpenSync: () -> Unit,
-    onOpenProfile: () -> Unit,
+    onOpenMenu: () -> Unit,
 ) {
     val colors = Obs.colors
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -352,33 +350,12 @@ private fun Header(
             Spacer(Modifier.width(10.dp))
             ObsTag("beta")
             Spacer(Modifier.weight(1f))
-            Text(
-                "profile",
-                modifier = Modifier.clickable(onClick = onOpenProfile),
-                fontFamily = Obs.mono,
-                fontSize = 12.sp,
-                color = colors.ink2,
+            ProfileCircle(
+                size = 36.dp,
+                syncBusy = syncBusy,
+                recentlySynced = recentlySynced,
+                onClick = onOpenMenu,
             )
-            Spacer(Modifier.width(14.dp))
-            Row(
-                modifier = Modifier.clickable(onClick = onOpenSync),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // The status light from iOS's SyncIndicatorButton: ink while busy, green
-                // when a sync landed recently, otherwise a quiet outline.
-                Box(
-                    Modifier.size(8.dp).background(
-                        when {
-                            syncBusy -> colors.ink
-                            recentlySynced -> colors.good
-                            else -> colors.rule
-                        },
-                        CircleShape,
-                    )
-                )
-                Spacer(Modifier.width(6.dp))
-                Text("sync", fontFamily = Obs.mono, fontSize = 12.sp, color = colors.ink2)
-            }
         }
         val note = progress ?: if (loading) "reading ring data…" else null
         if (note != null) {

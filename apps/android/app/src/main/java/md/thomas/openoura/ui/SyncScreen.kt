@@ -4,13 +4,11 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -32,7 +29,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,17 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import md.thomas.openoura.ble.BlePermissions
 import md.thomas.openoura.ble.RingSync
-import md.thomas.openoura.ble.SyncScheduler
 import md.thomas.openoura.data.Device
-import md.thomas.openoura.diag.Diagnostics
 import md.thomas.openoura.store.RingKeyStore
 import md.thomas.openoura.store.isValidRingKey
-import md.thomas.openoura.update.AppUpdater
-import kotlinx.coroutines.launch
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * Pairing instructions, the 32-hex ring-key field, the sync control and a copyable
@@ -69,16 +57,9 @@ fun SyncScreen(
     val colors = Obs.colors
     val context = LocalContext.current
     var key by remember { mutableStateOf(RingKeyStore.load(context) ?: "") }
-    var showDiagnostics by remember { mutableStateOf(false) }
     var permissionNote by remember { mutableStateOf<String?>(null) }
     var pendingAction by remember { mutableStateOf<PendingBleAction?>(null) }
     var keyCopiedNote by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val currentVersion = remember { AppUpdater.currentVersionName(context) }
-    var checkingUpdate by remember { mutableStateOf(false) }
-    var updateResult by remember { mutableStateOf<AppUpdater.UpdateCheck?>(null) }
-    var updateMessage by remember { mutableStateOf<String?>(null) }
-    var downloadPct by remember { mutableStateOf<Int?>(null) }
 
     fun dispatch(action: PendingBleAction) {
         when (action) {
@@ -309,23 +290,6 @@ fun SyncScreen(
                 }
             }
 
-            Rule("auto-sync")
-            val intervalLabels = listOf("15m", "30m", "1h", "6h")
-            val intervals = SyncScheduler.INTERVAL_OPTIONS_MINUTES
-            val selectedIdx = intervals.indexOf(ring.syncIntervalMinutes).let { if (it >= 0) it else 0 }
-            Segmented(
-                options = intervalLabels,
-                selectedIndex = selectedIdx,
-                onSelect = { idx -> ring.updateSyncInterval(intervals[idx]) },
-            )
-            Text(
-                "Auto-syncs every 1 min while the app is open, and every ${intervalLabels[selectedIdx]} " +
-                    "in the background (Android's minimum background interval is 15 min).",
-                fontFamily = Obs.prose,
-                fontSize = 12.sp,
-                color = colors.muted,
-            )
-
             device?.let { d ->
                 val bat = ring.liveBatteryPct ?: d.batteryPct
                 Rule("device & data health")
@@ -346,116 +310,6 @@ fun SyncScreen(
                     ObsStat("nights", d.nights?.toString() ?: "—")
                 }
             }
-
-            Rule("app updates")
-            Text(
-                "installed: v$currentVersion · ${AppUpdater.GITHUB_REPO}",
-                fontFamily = Obs.mono,
-                fontSize = 11.sp,
-                color = colors.muted,
-            )
-            ActionRow(if (checkingUpdate) "Checking GitHub…" else "Check for Updates") {
-                if (checkingUpdate || downloadPct != null) return@ActionRow
-                checkingUpdate = true
-                updateMessage = null
-                scope.launch {
-                    val res = AppUpdater.checkForUpdate(context)
-                    updateResult = res
-                    updateMessage = when (res) {
-                        is AppUpdater.UpdateCheck.UpToDate ->
-                            "Up to date (${res.latestTag})."
-                        is AppUpdater.UpdateCheck.Failed -> res.message
-                        is AppUpdater.UpdateCheck.Available -> null
-                    }
-                    checkingUpdate = false
-                }
-            }
-            (updateResult as? AppUpdater.UpdateCheck.Available)?.let { avail ->
-                val sizeMb = "%.1f MB".format(avail.sizeBytes / 1_048_576.0)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "Update available: ${avail.latestTag} ($sizeMb)",
-                        fontFamily = Obs.mono,
-                        fontSize = 12.sp,
-                        color = colors.ink,
-                    )
-                    if (avail.notes.isNotBlank()) {
-                        Text(
-                            avail.notes.take(400),
-                            fontFamily = Obs.prose,
-                            fontSize = 12.sp,
-                            color = colors.ink2,
-                        )
-                    }
-                    ActionRow(
-                        if (downloadPct != null) "Downloading $downloadPct%…"
-                        else "Download & Install ${avail.latestTag}",
-                    ) {
-                        if (downloadPct != null) return@ActionRow
-                        downloadPct = 0
-                        updateMessage = null
-                        scope.launch {
-                            val err = AppUpdater.downloadAndInstall(
-                                context = context,
-                                apkUrl = avail.apkUrl,
-                                apkName = avail.apkName,
-                                onProgress = { pct -> downloadPct = pct },
-                            )
-                            downloadPct = null
-                            if (err != null) updateMessage = err
-                        }
-                    }
-                }
-            }
-            updateMessage?.let {
-                Text(it, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.ink2)
-            }
-
-            Rule("danger zone")
-            ActionRow("Reset local sync database") { ring.resetLocalDatabase() }
-            Text(
-                "Deletes the synced database only. Your ring keeps its history, and the next " +
-                    "sync drains it again from the start.",
-                fontFamily = Obs.prose,
-                fontSize = 12.sp,
-                color = colors.muted,
-            )
-
-            Rule("diagnostics")
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Segmented(
-                    options = listOf("hide", "show"),
-                    selectedIndex = if (showDiagnostics) 1 else 0,
-                    onSelect = { showDiagnostics = it == 1 },
-                )
-                Spacer(Modifier.weight(1f))
-                ActionRowInline("share logs") { shareDiagnostics(context) }
-                Spacer(Modifier.width(8.dp))
-                ActionRowInline("copy all") { copyDiagnostics(context) }
-            }
-            if (showDiagnostics) {
-                val crashes = remember { Diagnostics.previousCrashes(context) }
-                if (crashes.isNotEmpty()) {
-                    Text(
-                        "${crashes.size} previous crash log(s) retained; 'copy all' includes them.",
-                        fontFamily = Obs.mono,
-                        fontSize = 11.sp,
-                        color = colors.bad,
-                    )
-                }
-                Text(
-                    Diagnostics.transcript().takeLast(20_000),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 400.dp)
-                        .background(colors.rule.copy(alpha = 0.25f), RoundedCornerShape(6.dp))
-                        .padding(10.dp)
-                        .verticalScroll(rememberScrollState()),
-                    fontFamily = Obs.mono,
-                    fontSize = 10.sp,
-                    color = colors.ink2,
-                )
-            }
         }
     }
 }
@@ -469,7 +323,7 @@ private enum class PendingBleAction {
 }
 
 @Composable
-private fun ActionRowInline(label: String, onClick: () -> Unit) {
+internal fun ActionRowInline(label: String, onClick: () -> Unit) {
     val colors = Obs.colors
     Text(
         label,
@@ -496,43 +350,4 @@ private fun syncPermissionsToRequest(context: Context): Array<String> {
         PackageManager.PERMISSION_GRANTED
     ) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
     return (ble + notif).toTypedArray()
-}
-
-private fun buildDiagnosticsText(context: Context): String {
-    Diagnostics.flush()
-    val crashes = Diagnostics.previousCrashes(context).joinToString("\n\n") {
-        "── ${it.name} ──\n${it.readText()}"
-    }
-    var text = buildString {
-        append(Diagnostics.transcript())
-        if (crashes.isNotEmpty()) {
-            append("\n\n══ previous crashes ══\n")
-            append(crashes)
-        }
-    }
-    RingKeyStore.load(context)?.trim()?.takeIf { it.length >= 16 }?.let { key ->
-        text = text.replace(key, "[REDACTED_KEY]", ignoreCase = true)
-    }
-    return text
-}
-
-private fun copyDiagnostics(context: Context) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText("open oura diagnostics", buildDiagnosticsText(context)))
-}
-
-private fun shareDiagnostics(context: Context) {
-    val text = buildDiagnosticsText(context)
-    val dir = File(context.cacheDir, "logs").apply { mkdirs() }
-    dir.listFiles()?.forEach { if (it.isFile) it.delete() }
-    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-    val logFile = File(dir, "openoura-logs-$stamp.txt").apply { writeText(text) }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", logFile)
-    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "Open Oura logs ($stamp)")
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(Intent.createChooser(sendIntent, "Share Open Oura logs"))
 }

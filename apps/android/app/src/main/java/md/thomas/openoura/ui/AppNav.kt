@@ -38,6 +38,8 @@ sealed interface Route {
     data object AllDays : Route
     data object Sync : Route
     data object Profile : Route
+    data object Updates : Route
+    data object Settings : Route
     data object SleepDebt : Route
     data class Vital(val kind: VitalKind) : Route
 }
@@ -47,10 +49,13 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
     val colors = Obs.colors
     val context = LocalContext.current
     var route by remember { mutableStateOf<Route>(Route.Home) }
+    var drawerOpen by remember { mutableStateOf(false) }
     var healthNote by remember { mutableStateOf<String?>(null) }
     var healthExportEnabled by remember { mutableStateOf(HealthExport.isEnabled(context)) }
 
-    BackHandler(enabled = route != Route.Home) { route = Route.Home }
+    BackHandler(enabled = drawerOpen || route != Route.Home) {
+        if (drawerOpen) drawerOpen = false else route = Route.Home
+    }
 
     // Opportunistic refresh on launch and when returning to the app — the same policy as
     // iOS's scenePhase hook, now routed through the same WorkManager worker as every other
@@ -105,8 +110,8 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             ring = ring,
             syncBusy = ring.busy,
             recentlySynced = ring.wasRecentlySynced(),
+            onOpenMenu = { drawerOpen = true },
             onOpenSync = { route = Route.Sync },
-            onOpenProfile = { route = Route.Profile },
             onOpenDay = { day, sleep -> route = Route.DayReport(day, sleep) },
             onOpenAllDays = { route = Route.AllDays },
             onOpenSleepDebt = { route = Route.SleepDebt },
@@ -175,6 +180,20 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
             healthNote = healthNote,
             onBack = { route = Route.Home },
         )
+
+        Route.Updates -> UpdatesScreen(onBack = { route = Route.Home })
+
+        Route.Settings -> SettingsScreen(ring = ring, onBack = { route = Route.Home })
     }
+
+    ProfileDrawer(
+        visible = drawerOpen,
+        ring = ring,
+        onDismiss = { drawerOpen = false },
+        onOpenSync = { route = Route.Sync },
+        onOpenProfile = { route = Route.Profile },
+        onOpenUpdates = { route = Route.Updates },
+        onOpenSettings = { route = Route.Settings },
+    )
     }
 }
