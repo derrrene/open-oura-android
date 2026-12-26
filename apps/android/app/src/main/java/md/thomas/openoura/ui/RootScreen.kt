@@ -111,8 +111,8 @@ fun RootScreen(
             TodayCard(
                 s = s,
                 day = today,
-                onSleep = { if (days.isNotEmpty()) onOpenDay(today, true) },
-                onActivity = { if (days.isNotEmpty()) onOpenDay(today, false) },
+                onSleep = { onOpenDay(today, true) },
+                onActivity = { onOpenDay(today, false) },
             )
         }
 

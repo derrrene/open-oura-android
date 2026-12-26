@@ -77,10 +77,17 @@ fun TodayCard(
                 Spacer(Modifier.weight(1f))
                 if (night != null) {
                     Text(
-                        "${night.start ?: "—"} → ${night.end ?: "—"}",
+                        "${formatHm12h(night.start)} → ${formatHm12h(night.end)}",
                         fontFamily = Obs.mono,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         color = colors.ink2,
+                    )
+                } else {
+                    Text(
+                        "hourly graph ›",
+                        fontFamily = Obs.mono,
+                        fontSize = 11.sp,
+                        color = colors.link,
                     )
                 }
             }

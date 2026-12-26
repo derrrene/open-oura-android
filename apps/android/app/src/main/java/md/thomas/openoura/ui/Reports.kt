@@ -78,16 +78,20 @@ fun DayReportScreen(
     day: String,
     startOnSleep: Boolean,
     onBack: () -> Unit,
+    onSelectDay: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = Obs.colors
     var sleep by remember(day) { mutableStateOf(startOnSleep) }
+    val dayIndex = s.days.indexOf(day)
+    val newerDay = if (dayIndex > 0) s.days[dayIndex - 1] else null
+    val olderDay = if (dayIndex in 0 until s.days.lastIndex) s.days[dayIndex + 1] else null
 
     Column(modifier.fillMaxSize().background(colors.paper)) {
         Row(
             Modifier.fillMaxWidth().padding(20.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 "‹ back",
@@ -96,7 +100,25 @@ fun DayReportScreen(
                 fontSize = 13.sp,
                 color = colors.ink2,
             )
-            Text(day, fontFamily = Obs.mono, fontSize = 13.sp, color = colors.muted)
+            if (olderDay != null) {
+                Text(
+                    "‹",
+                    modifier = Modifier.clickable { onSelectDay(olderDay) }.padding(horizontal = 4.dp),
+                    fontFamily = Obs.mono,
+                    fontSize = 16.sp,
+                    color = colors.ink2,
+                )
+            }
+            Text(day, fontFamily = Obs.mono, fontSize = 12.sp, color = colors.muted)
+            if (newerDay != null) {
+                Text(
+                    "›",
+                    modifier = Modifier.clickable { onSelectDay(newerDay) }.padding(horizontal = 4.dp),
+                    fontFamily = Obs.mono,
+                    fontSize = 16.sp,
+                    color = colors.ink2,
+                )
+            }
             Spacer(Modifier.weight(1f))
             Segmented(
                 options = listOf("Sleep", "Activity"),
@@ -111,7 +133,13 @@ fun DayReportScreen(
             if (sleep) {
                 val night = s.nightForDay(day)
                 if (night == null) {
-                    item { EmptyNote("No sleep recorded for this morning.") }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Rule("24-hour sleep timeline")
+                            DaySleepTimeline(null)
+                            EmptyNote("No sleep recorded for this morning yet.")
+                        }
+                    }
                 } else {
                     item { SleepReport(s, night) }
                 }
@@ -138,19 +166,32 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier) {
             )
         }
     }
+    val hasAnySeries = remember(night) {
+        val ser = night.series
+        ser != null && (
+            ser.hr.size > 1 || ser.hrv.size > 1 || ser.spo2.size > 1 ||
+                ser.temp.size > 1 || ser.motion.size > 1
+            )
+    }
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         ReadoutRow(
             listOf(
                 fmtHours(night.inBedH) to "in bed",
                 fmtMinutes(metrics?.asleepMin) to "asleep",
-                (night.efficiency?.let { "${it.roundToInt()}%" } ?: "—") to "efficiency",
-                (night.start ?: "—") to "bedtime",
+                formatHm12h(night.start) to "bedtime",
+                formatHm12h(night.end) to "wake",
             )
         )
 
+        Rule("24-hour sleep timeline")
+        DaySleepTimeline(night)
+
+        Rule("hour-by-hour sleep")
+        HourlySleepBars(night)
+
         if (smoothed != null) {
-            Rule("polysomnograph")
+            Rule("overnight curves")
             Polysomnograph(night)
             StageLegend()
             StageBar(night.deepPct, night.lightPct, night.remPct, night.wakePct)
@@ -162,14 +203,13 @@ fun SleepReport(s: Summary, night: NightRow, modifier: Modifier = Modifier) {
                     pct(night.wakePct) to "awake",
                 )
             )
+        } else if (hasAnySeries) {
+            Rule("overnight curves")
+            Polysomnograph(night)
         } else {
-            // The model-free (`lite`) build has no hypnogram — say so rather than
-            // rendering an empty chart frame.
             EmptyNote(
-                "Sleep staging needs the on-device model build. The raw signals below still " +
-                    "come from the shared core."
+                "No overnight heart rate, HRV, or temperature curves synced for this night yet."
             )
-            night.series?.let { if (it.hr.size > 1) Polysomnograph(night) }
         }
 
         metrics?.let { m ->
