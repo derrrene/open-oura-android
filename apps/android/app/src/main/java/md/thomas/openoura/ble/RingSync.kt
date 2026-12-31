@@ -70,6 +70,16 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         Prefs.of(app).getBoolean(Prefs.LOW_BATTERY_ALERTS_ENABLED, true)
     )
         private set
+    var quietStartHour by mutableStateOf(
+        Prefs.of(app).getInt(Prefs.QUIET_START_HOUR, BatteryAlerts.DEFAULT_QUIET_START_HOUR)
+            .coerceIn(0, 23)
+    )
+        private set
+    var quietEndHour by mutableStateOf(
+        Prefs.of(app).getInt(Prefs.QUIET_END_HOUR, BatteryAlerts.DEFAULT_QUIET_END_HOUR)
+            .coerceIn(0, 23)
+    )
+        private set
     var liveBeatCount by mutableStateOf(0)
         private set
     var liveBpmHistory by mutableStateOf<List<Float>>(emptyList())
@@ -148,6 +158,17 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         lowBatteryAlertsEnabled = enabled
         Prefs.of(context).edit().putBoolean(Prefs.LOW_BATTERY_ALERTS_ENABLED, enabled).apply()
         if (!enabled) BatteryAlerts.cancel(context)
+    }
+
+    fun setQuietHours(startHour: Int, endHour: Int) {
+        val s = ((startHour % 24) + 24) % 24
+        val e = ((endHour % 24) + 24) % 24
+        quietStartHour = s
+        quietEndHour = e
+        Prefs.of(context).edit()
+            .putInt(Prefs.QUIET_START_HOUR, s)
+            .putInt(Prefs.QUIET_END_HOUR, e)
+            .apply()
     }
 
     fun startLive() {

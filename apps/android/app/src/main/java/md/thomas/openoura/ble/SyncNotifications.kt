@@ -14,7 +14,10 @@ import androidx.core.content.ContextCompat
 import androidx.work.ForegroundInfo
 import md.thomas.openoura.MainActivity
 import md.thomas.openoura.R
+import md.thomas.openoura.data.NightRow
 import md.thomas.openoura.store.Prefs
+import md.thomas.openoura.store.SummaryCache
+import java.time.LocalTime
 
 /**
  * The single ongoing notification shown while a sync is running. WorkManager runs the sync
@@ -68,19 +71,67 @@ object SyncNotifications {
 
 enum class BatteryAlertAction {
     NONE,
+    DEFER,
     CANCEL_AND_RESET,
     NOTIFY_LOW,
     NOTIFY_CRITICAL,
 }
 
-/** Low-battery charge notifications with anti-spam cooldown and hysteresis. */
+/** Low-battery charge notifications with anti-spam cooldown, hysteresis, bedtime/sleep suppression, and DND respect. */
 object BatteryAlerts {
     const val LOW_THRESHOLD_PCT = 20
     const val CRITICAL_THRESHOLD_PCT = 10
     const val RESET_THRESHOLD_PCT = 25
     const val REMIND_COOLDOWN_MS = 4L * 60 * 60 * 1000
+    const val DEFAULT_QUIET_START_HOUR = 22
+    const val DEFAULT_QUIET_END_HOUR = 7
     const val NOTIFICATION_ID = 2
     private const val CHANNEL = "ring-battery"
+    private const val SLEEP_BUFFER_MIN = 15
+
+    internal fun isInMinuteWindow(nowMin: Int, startMin: Int, endMin: Int): Boolean {
+        val n = ((nowMin % 1440) + 1440) % 1440
+        val s = ((startMin % 1440) + 1440) % 1440
+        val e = ((endMin % 1440) + 1440) % 1440
+        if (s == e) return false
+        return if (s < e) {
+            n in s until e
+        } else {
+            n >= s || n < e
+        }
+    }
+
+    internal fun isDndActive(interruptionFilter: Int): Boolean =
+        interruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+            interruptionFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+
+    private fun parseHm(hm: String?): Int? {
+        if (hm.isNullOrBlank()) return null
+        val parts = hm.trim().split(":")
+        val h = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        return h * 60 + m
+    }
+
+    /**
+     * Computes the user's recent typical sleep window (startMinOfDay, endMinOfDay) from
+     * up to the 7 most recent nights, padded by ±15 min. Uses a 6:00 PM anchor so
+     * bedtimes spanning midnight (e.g. 11:30 PM and 12:15 AM) sort properly.
+     */
+    internal fun typicalSleepWindowMinutes(nights: List<NightRow>): Pair<Int, Int>? {
+        val recent = nights.takeLast(7).mapNotNull { n ->
+            val s = parseHm(n.start) ?: return@mapNotNull null
+            val e = parseHm(n.end) ?: return@mapNotNull null
+            s to e
+        }
+        if (recent.isEmpty()) return null
+        val bedOffsets = recent.map { (s, _) -> ((s - 18 * 60) % 1440 + 1440) % 1440 }.sorted()
+        val wakeOffsets = recent.map { (_, e) -> ((e - 18 * 60) % 1440 + 1440) % 1440 }.sorted()
+        val medBed = (18 * 60 + bedOffsets[bedOffsets.size / 2] - SLEEP_BUFFER_MIN + 1440) % 1440
+        val medWake = (18 * 60 + wakeOffsets[wakeOffsets.size / 2] + SLEEP_BUFFER_MIN) % 1440
+        return medBed to medWake
+    }
 
     internal fun decideAction(
         batteryPct: Int,
@@ -89,12 +140,18 @@ object BatteryAlerts {
         lastNotifiedAtMs: Long,
         lastNotifiedPct: Int,
         nowMs: Long,
+        inQuietHours: Boolean = false,
+        inSleepWindow: Boolean = false,
+        dndActive: Boolean = false,
     ): BatteryAlertAction {
         if (!alertsEnabled || charging || batteryPct > RESET_THRESHOLD_PCT) {
             return BatteryAlertAction.CANCEL_AND_RESET
         }
         if (batteryPct > LOW_THRESHOLD_PCT) {
             return BatteryAlertAction.NONE
+        }
+        if (dndActive || inQuietHours || inSleepWindow) {
+            return BatteryAlertAction.DEFER
         }
         if (batteryPct <= CRITICAL_THRESHOLD_PCT &&
             (lastNotifiedPct < 0 || lastNotifiedPct > CRITICAL_THRESHOLD_PCT)
@@ -118,6 +175,7 @@ object BatteryAlerts {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Ring battery", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Alerts when your Oura Ring battery is low and needs charging."
+                setBypassDnd(false)
             }
         )
     }
@@ -135,6 +193,22 @@ object BatteryAlerts {
             .putBoolean(Prefs.LAST_BATTERY_CHARGING, charging)
             .apply()
 
+        val nowLocal = LocalTime.now()
+        val nowMin = nowLocal.hour * 60 + nowLocal.minute
+        val quietStart = prefs.getInt(Prefs.QUIET_START_HOUR, DEFAULT_QUIET_START_HOUR).coerceIn(0, 23)
+        val quietEnd = prefs.getInt(Prefs.QUIET_END_HOUR, DEFAULT_QUIET_END_HOUR).coerceIn(0, 23)
+        val inQuietHours = isInMinuteWindow(nowMin, quietStart * 60, quietEnd * 60)
+
+        val recentNights = SummaryCache.load(context)?.nights.orEmpty()
+        val inSleepWindow = typicalSleepWindowMinutes(recentNights)
+            ?.let { (s, e) -> isInMinuteWindow(nowMin, s, e) }
+            ?: false
+
+        val dndActive = runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm != null && isDndActive(nm.currentInterruptionFilter)
+        }.getOrDefault(false)
+
         val action = decideAction(
             batteryPct = clamped,
             charging = charging,
@@ -142,10 +216,13 @@ object BatteryAlerts {
             lastNotifiedAtMs = prefs.getLong(Prefs.LOW_BATTERY_NOTIFIED_AT, 0L),
             lastNotifiedPct = prefs.getInt(Prefs.LOW_BATTERY_NOTIFIED_PCT, -1),
             nowMs = nowMs,
+            inQuietHours = inQuietHours,
+            inSleepWindow = inSleepWindow,
+            dndActive = dndActive,
         )
 
         when (action) {
-            BatteryAlertAction.NONE -> Unit
+            BatteryAlertAction.NONE, BatteryAlertAction.DEFER -> Unit
             BatteryAlertAction.CANCEL_AND_RESET -> cancel(context)
             BatteryAlertAction.NOTIFY_LOW, BatteryAlertAction.NOTIFY_CRITICAL -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

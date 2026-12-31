@@ -29,8 +29,8 @@ android {
         applicationId = "md.thomas.openoura"
         minSdk = 28
         targetSdk = 36
-        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 5
-        versionName = (project.findProperty("appVersionName") as String?) ?: "0.2.3"
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 6
+        versionName = (project.findProperty("appVersionName") as String?) ?: "0.2.4"
         ndk {
             // 64-bit only, matching the iOS arm64-only slice policy.
             abiFilters += listOf("arm64-v8a", "x86_64")

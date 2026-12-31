@@ -478,9 +478,61 @@ fun SettingsScreen(ring: RingSync, onBack: () -> Unit) {
                     },
                 )
             }
+            if (ring.lowBatteryAlertsEnabled) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "bedtime quiet start",
+                        fontFamily = Obs.mono,
+                        fontSize = 12.sp,
+                        color = colors.ink2,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ActionRowInline("−") {
+                        ring.setQuietHours(ring.quietStartHour - 1, ring.quietEndHour)
+                    }
+                    Text(
+                        formatClock12h(ring.quietStartHour * 60),
+                        fontFamily = Obs.mono,
+                        fontSize = 12.sp,
+                        color = colors.ink,
+                    )
+                    ActionRowInline("+") {
+                        ring.setQuietHours(ring.quietStartHour + 1, ring.quietEndHour)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "wake quiet end",
+                        fontFamily = Obs.mono,
+                        fontSize = 12.sp,
+                        color = colors.ink2,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ActionRowInline("−") {
+                        ring.setQuietHours(ring.quietStartHour, ring.quietEndHour - 1)
+                    }
+                    Text(
+                        formatClock12h(ring.quietEndHour * 60),
+                        fontFamily = Obs.mono,
+                        fontSize = 12.sp,
+                        color = colors.ink,
+                    )
+                    ActionRowInline("+") {
+                        ring.setQuietHours(ring.quietStartHour, ring.quietEndHour + 1)
+                    }
+                }
+            }
             Text(
-                "Sends a notification when your ring drops to 20% or below and isn't charging " +
-                    "(reminds every 4 hours or at 10%).",
+                "Silenced during bedtime quiet hours, your recent sleep schedule, and Android " +
+                    "Do Not Disturb. Alerts deliver on the next sync after waking up.",
                 fontFamily = Obs.prose,
                 fontSize = 12.sp,
                 color = colors.muted,
