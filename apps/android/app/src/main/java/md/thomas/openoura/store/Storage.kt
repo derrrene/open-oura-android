@@ -178,6 +178,11 @@ object Prefs {
     const val LAST_AUTOMATIC_ATTEMPT_AT = "ring.last-automatic-attempt-at"
     const val KNOWN_SERIAL = "ring.serial"
     const val SYNC_INTERVAL_MINUTES = "ring.sync-interval-minutes"
+    const val LAST_BATTERY_PCT = "ring.last-battery-pct"
+    const val LAST_BATTERY_CHARGING = "ring.last-battery-charging"
+    const val LOW_BATTERY_ALERTS_ENABLED = "ring.low-battery-alerts-enabled"
+    const val LOW_BATTERY_NOTIFIED_AT = "ring.low-battery-notified-at"
+    const val LOW_BATTERY_NOTIFIED_PCT = "ring.low-battery-notified-pct"
     const val HEALTH_EXPORT_ENABLED = "health.export.enabled"
     const val HEALTH_EXPORT_FP = "health.export.fp"
 

@@ -259,6 +259,9 @@ class SyncEngine(private val context: Context) {
                         )
                     }
                     RingKeyStore.save(context, key)
+                    report.batteryPct?.let { pct ->
+                        BatteryAlerts.evaluateAndNotify(context, pct.toInt(), report.charging)
+                    }
                     val completedAt = System.currentTimeMillis()
                     Prefs.of(context).edit()
                         .putLong(Prefs.LAST_SUCCESSFUL_SYNC_AT, completedAt)

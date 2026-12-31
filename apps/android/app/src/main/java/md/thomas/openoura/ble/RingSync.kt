@@ -58,9 +58,17 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         private set
     var liveSpo2 by mutableStateOf<Int?>(null)
         private set
-    var liveBatteryPct by mutableStateOf<Int?>(null)
+    var liveBatteryPct by mutableStateOf<Int?>(
+        Prefs.of(app).getInt(Prefs.LAST_BATTERY_PCT, -1).takeIf { it in 0..100 }
+    )
         private set
-    var liveCharging by mutableStateOf(false)
+    var liveCharging by mutableStateOf(
+        Prefs.of(app).getBoolean(Prefs.LAST_BATTERY_CHARGING, false)
+    )
+        private set
+    var lowBatteryAlertsEnabled by mutableStateOf(
+        Prefs.of(app).getBoolean(Prefs.LOW_BATTERY_ALERTS_ENABLED, true)
+    )
         private set
     var liveBeatCount by mutableStateOf(0)
         private set
@@ -113,6 +121,9 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
             lastSummary = summary
             lastSuccessfulSyncAtMs =
                 Prefs.of(context).getLong(Prefs.LAST_SUCCESSFUL_SYNC_AT, 0L).takeIf { it > 0 }
+            liveBatteryPct =
+                Prefs.of(context).getInt(Prefs.LAST_BATTERY_PCT, -1).takeIf { it in 0..100 }
+            liveCharging = Prefs.of(context).getBoolean(Prefs.LAST_BATTERY_CHARGING, false)
         }
     }
 
@@ -131,6 +142,12 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
         val clamped = minutes.coerceAtLeast(SyncScheduler.DEFAULT_PERIOD_MINUTES)
         syncIntervalMinutes = clamped
         SyncScheduler.schedulePeriodic(context, clamped, replaceExisting = true)
+    }
+
+    fun setLowBatteryAlerts(enabled: Boolean) {
+        lowBatteryAlertsEnabled = enabled
+        Prefs.of(context).edit().putBoolean(Prefs.LOW_BATTERY_ALERTS_ENABLED, enabled).apply()
+        if (!enabled) BatteryAlerts.cancel(context)
     }
 
     fun startLive() {
@@ -153,7 +170,11 @@ class RingSync(app: android.app.Application) : AndroidViewModel(app) {
                     onSessionReady = { session -> activeLiveSession = session },
                     onSnapshot = { snap ->
                         viewModelScope.launch(Dispatchers.Main) {
-                            snap.batteryPct?.let { liveBatteryPct = it.toInt() }
+                            snap.batteryPct?.let {
+                                val pct = it.toInt()
+                                liveBatteryPct = pct
+                                BatteryAlerts.evaluateAndNotify(context, pct, snap.charging)
+                            }
                             liveCharging = snap.charging
                             snap.latestBpm?.let { if (liveBpm == null) liveBpm = it.toInt() }
                             snap.latestSpo2?.let { liveSpo2 = it.toInt() }

@@ -1,9 +1,15 @@
 package md.thomas.openoura.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -413,6 +419,11 @@ fun SettingsScreen(ring: RingSync, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var showDiagnostics by remember { mutableStateOf(false) }
     var backupNote by remember { mutableStateOf<String?>(null) }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) ring.setLowBatteryAlerts(true)
+    }
 
     Sheet("Settings", onBack) {
         Column(
@@ -434,6 +445,42 @@ fun SettingsScreen(ring: RingSync, onBack: () -> Unit) {
             Text(
                 "Auto-syncs every 1 min while the app is open, and every ${intervalLabels[selectedIdx]} " +
                     "in the background (Android's minimum background interval is 15 min).",
+                fontFamily = Obs.prose,
+                fontSize = 12.sp,
+                color = colors.muted,
+            )
+
+            Rule("notifications")
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "low battery alert (≤ 20%)",
+                    fontFamily = Obs.mono,
+                    fontSize = 13.sp,
+                    color = colors.ink2,
+                    modifier = Modifier.weight(1f),
+                )
+                Segmented(
+                    options = listOf("off", "on"),
+                    selectedIndex = if (ring.lowBatteryAlertsEnabled) 1 else 0,
+                    onSelect = { idx ->
+                        val wantOn = idx == 1
+                        if (wantOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            ring.setLowBatteryAlerts(wantOn)
+                        }
+                    },
+                )
+            }
+            Text(
+                "Sends a notification when your ring drops to 20% or below and isn't charging " +
+                    "(reminds every 4 hours or at 10%).",
                 fontFamily = Obs.prose,
                 fontSize = 12.sp,
                 color = colors.muted,

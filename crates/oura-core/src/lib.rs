@@ -299,6 +299,8 @@ pub struct SyncReport {
     pub events_synced: u32,
     pub inserted: u32,
     pub next_cursor: u32,
+    pub battery_pct: Option<u8>,
+    pub charging: bool,
 }
 
 /// What a successful [`RingSession::pair`] installed.
@@ -1050,6 +1052,7 @@ impl RingSession {
         let _ = client.check_sleep_analysis(false).await;
         let serial = client.serial().await.unwrap_or_else(|_| "unknown".into());
         let info = client.firmware().await.ok();
+        let bat = client.battery().await.ok();
 
         // Mutex<Store> keeps the future Send across the drain's awaits (rusqlite's
         // Connection is !Sync), while still writing incrementally (no buffering).
@@ -1147,6 +1150,8 @@ impl RingSession {
             events_synced: outcome.events_synced,
             inserted: inserted.into_inner(),
             next_cursor: outcome.next_cursor,
+            battery_pct: bat.as_ref().map(|b| b.percent),
+            charging: bat.as_ref().map(|b| b.charging_progress > 0).unwrap_or(false),
         })
     }
 }

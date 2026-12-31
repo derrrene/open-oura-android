@@ -91,6 +91,8 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         KEY_EVENTS to report.eventsSynced.toLong(),
         KEY_INSERTED to report.inserted.toLong(),
         KEY_CURSOR to report.nextCursor.toLong(),
+        KEY_BATTERY_PCT to (report.batteryPct?.toInt() ?: -1),
+        KEY_CHARGING to report.charging,
     )
 
     companion object {
@@ -105,6 +107,8 @@ class RingSyncWorker(context: Context, params: WorkerParameters) : CoroutineWork
         const val KEY_EVENTS = "events"
         const val KEY_INSERTED = "inserted"
         const val KEY_CURSOR = "cursor"
+        const val KEY_BATTERY_PCT = "battery_pct"
+        const val KEY_CHARGING = "charging"
     }
 }
 

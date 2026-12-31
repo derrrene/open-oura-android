@@ -2252,7 +2252,9 @@ data class SyncReport (
     var `serial`: kotlin.String, 
     var `eventsSynced`: kotlin.UInt, 
     var `inserted`: kotlin.UInt, 
-    var `nextCursor`: kotlin.UInt
+    var `nextCursor`: kotlin.UInt, 
+    var `batteryPct`: kotlin.UByte?, 
+    var `charging`: kotlin.Boolean
 ) {
     
     companion object
@@ -2268,6 +2270,8 @@ public object FfiConverterTypeSyncReport: FfiConverterRustBuffer<SyncReport> {
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterOptionalUByte.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2275,7 +2279,9 @@ public object FfiConverterTypeSyncReport: FfiConverterRustBuffer<SyncReport> {
             FfiConverterString.allocationSize(value.`serial`) +
             FfiConverterUInt.allocationSize(value.`eventsSynced`) +
             FfiConverterUInt.allocationSize(value.`inserted`) +
-            FfiConverterUInt.allocationSize(value.`nextCursor`)
+            FfiConverterUInt.allocationSize(value.`nextCursor`) +
+            FfiConverterOptionalUByte.allocationSize(value.`batteryPct`) +
+            FfiConverterBoolean.allocationSize(value.`charging`)
     )
 
     override fun write(value: SyncReport, buf: ByteBuffer) {
@@ -2283,6 +2289,8 @@ public object FfiConverterTypeSyncReport: FfiConverterRustBuffer<SyncReport> {
             FfiConverterUInt.write(value.`eventsSynced`, buf)
             FfiConverterUInt.write(value.`inserted`, buf)
             FfiConverterUInt.write(value.`nextCursor`, buf)
+            FfiConverterOptionalUByte.write(value.`batteryPct`, buf)
+            FfiConverterBoolean.write(value.`charging`, buf)
     }
 }
 

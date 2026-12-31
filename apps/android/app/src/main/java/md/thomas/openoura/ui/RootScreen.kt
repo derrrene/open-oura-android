@@ -23,7 +23,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -59,6 +61,7 @@ fun RootScreen(
 ) {
     val colors = Obs.colors
     val s = vm.summary
+    val batteryPct = ring.liveBatteryPct ?: s?.device?.batteryPct
 
     LazyColumn(
         modifier = modifier,
@@ -71,6 +74,9 @@ fun RootScreen(
                 progress = vm.modelProgress,
                 syncBusy = syncBusy,
                 recentlySynced = recentlySynced,
+                batteryPct = batteryPct,
+                batteryCharging = ring.liveCharging,
+                onOpenSync = onOpenSync,
                 onOpenMenu = onOpenMenu,
             )
         }
@@ -149,30 +155,6 @@ fun RootScreen(
                     for (e in s.modelErrors) {
                         Text(e, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.bad)
                     }
-                }
-            }
-        }
-
-        val batteryPct = ring.liveBatteryPct ?: s.device?.batteryPct
-        if (batteryPct != null || s.device != null) {
-            item {
-                val label = when {
-                    batteryPct == null -> "—"
-                    ring.liveCharging -> "$batteryPct% · charging"
-                    else -> "$batteryPct%"
-                }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenSync)
-                        .obsCard(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ObsStat(
-                        "battery",
-                        label,
-                        accent = if ((batteryPct ?: 100) < 20) colors.bad else colors.ink,
-                    )
                 }
             }
         }
@@ -335,6 +317,9 @@ private fun Header(
     progress: String?,
     syncBusy: Boolean,
     recentlySynced: Boolean,
+    batteryPct: Int?,
+    batteryCharging: Boolean,
+    onOpenSync: () -> Unit,
     onOpenMenu: () -> Unit,
 ) {
     val colors = Obs.colors
@@ -347,9 +332,15 @@ private fun Header(
                 fontWeight = FontWeight.Medium,
                 color = colors.ink,
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             ObsTag("beta")
             Spacer(Modifier.weight(1f))
+            BatteryBadge(
+                percent = batteryPct,
+                charging = batteryCharging,
+                onClick = onOpenSync,
+            )
+            Spacer(Modifier.width(10.dp))
             ProfileCircle(
                 size = 36.dp,
                 syncBusy = syncBusy,
@@ -361,6 +352,73 @@ private fun Header(
         if (note != null) {
             Text(note, fontFamily = Obs.mono, fontSize = 11.sp, color = colors.muted)
         }
+    }
+}
+
+@Composable
+private fun BatteryBadge(
+    percent: Int?,
+    charging: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = Obs.colors
+    val isLow = percent != null && percent <= 20 && !charging
+    val accent = when {
+        charging -> colors.good
+        isLow -> colors.bad
+        else -> colors.ink
+    }
+    val bg = if (isLow) colors.bad.copy(alpha = 0.14f) else colors.rule.copy(alpha = 0.35f)
+    val label = when {
+        percent == null -> "—"
+        charging -> "⚡ $percent%"
+        else -> "$percent%"
+    }
+
+    Row(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .background(bg, RoundedCornerShape(14.dp))
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        val fillFrac = ((percent ?: 0) / 100f).coerceIn(0f, 1f)
+        Canvas(Modifier.width(18.dp).height(10.dp)) {
+            val stroke = 1.2.dp.toPx()
+            val bodyW = size.width - 2.5.dp.toPx()
+            drawRoundRect(
+                color = accent,
+                topLeft = Offset(0f, 0f),
+                size = Size(bodyW, size.height),
+                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                style = Stroke(width = stroke),
+            )
+            // Positive cap nub on the right.
+            drawRoundRect(
+                color = accent,
+                topLeft = Offset(bodyW + 0.8.dp.toPx(), size.height * 0.28f),
+                size = Size(1.7.dp.toPx(), size.height * 0.44f),
+                cornerRadius = CornerRadius(0.8.dp.toPx(), 0.8.dp.toPx()),
+            )
+            if (percent != null && fillFrac > 0f) {
+                val pad = 1.8.dp.toPx()
+                val innerW = (bodyW - pad * 2) * fillFrac
+                drawRoundRect(
+                    color = accent,
+                    topLeft = Offset(pad, pad),
+                    size = Size(innerW.coerceAtLeast(1.5.dp.toPx()), size.height - pad * 2),
+                    cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
+                )
+            }
+        }
+        Text(
+            label,
+            fontFamily = Obs.mono,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = accent,
+        )
     }
 }
 
