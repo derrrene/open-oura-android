@@ -119,4 +119,14 @@ class LowBatteryAlertTest {
             BatteryAlerts.decideAction(15, charging = false, alertsEnabled = true, lastNotifiedAtMs = 0L, lastNotifiedPct = -1, nowMs = t0, inQuietHours = false, ringAsleepOrRecent = false, dndActive = false),
         )
     }
+
+    @Test
+    fun showsInAppPopupOnlyBelowTenPercentAndNotCharging() {
+        assertTrue(BatteryAlerts.shouldShowLowBatteryPopup(9, charging = false, dismissedForSession = false))
+        assertTrue(BatteryAlerts.shouldShowLowBatteryPopup(0, charging = false, dismissedForSession = false))
+        assertFalse(BatteryAlerts.shouldShowLowBatteryPopup(10, charging = false, dismissedForSession = false))
+        assertFalse(BatteryAlerts.shouldShowLowBatteryPopup(5, charging = true, dismissedForSession = false))
+        assertFalse(BatteryAlerts.shouldShowLowBatteryPopup(5, charging = false, dismissedForSession = true))
+        assertFalse(BatteryAlerts.shouldShowLowBatteryPopup(null, charging = false, dismissedForSession = false))
+    }
 }

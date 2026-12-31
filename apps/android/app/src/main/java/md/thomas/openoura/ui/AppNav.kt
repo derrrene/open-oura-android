@@ -5,8 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,11 +19,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.delay
+import md.thomas.openoura.ble.BatteryAlerts
 import md.thomas.openoura.ble.RingSync
 import md.thomas.openoura.ble.RingSyncWorker
 import md.thomas.openoura.ble.SyncScheduler
@@ -50,6 +57,7 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
     val context = LocalContext.current
     var route by remember { mutableStateOf<Route>(Route.Home) }
     var drawerOpen by remember { mutableStateOf(false) }
+    var lowBatteryPopupDismissed by remember { mutableStateOf(false) }
     var healthNote by remember { mutableStateOf<String?>(null) }
     var healthExportEnabled by remember { mutableStateOf(HealthExport.isEnabled(context)) }
 
@@ -92,6 +100,13 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
     }
 
     val s = vm.summary
+    val effectiveBatteryPct = ring.liveBatteryPct ?: s?.device?.batteryPct
+    val isCharging = ring.liveCharging
+    LaunchedEffect(effectiveBatteryPct, isCharging) {
+        if (isCharging || (effectiveBatteryPct != null && effectiveBatteryPct >= BatteryAlerts.POPUP_THRESHOLD_PCT)) {
+            lowBatteryPopupDismissed = false
+        }
+    }
     // enableEdgeToEdge() lets the Quiet Ink paper fill the window, but then EVERY
     // destination must keep its controls out from under the system bars — a header drawn
     // there is not merely ugly, it is untappable, because the system consumes the touch.
@@ -195,5 +210,55 @@ fun AppNav(vm: SummaryViewModel, ring: RingSync, modifier: Modifier = Modifier) 
         onOpenUpdates = { route = Route.Updates },
         onOpenSettings = { route = Route.Settings },
     )
+
+    if (BatteryAlerts.shouldShowLowBatteryPopup(effectiveBatteryPct, isCharging, lowBatteryPopupDismissed)) {
+        AlertDialog(
+            onDismissRequest = { lowBatteryPopupDismissed = true },
+            containerColor = colors.paper,
+            title = {
+                Text(
+                    "Charge your Oura Ring",
+                    fontFamily = Obs.serif,
+                    fontSize = 20.sp,
+                    color = colors.bad,
+                )
+            },
+            text = {
+                Text(
+                    "Your ring battery is at ${effectiveBatteryPct}%. Place your ring on its " +
+                        "charger soon so it doesn't shut down and pause tracking.",
+                    fontFamily = Obs.prose,
+                    fontSize = 14.sp,
+                    color = colors.ink2,
+                )
+            },
+            confirmButton = {
+                Text(
+                    "Open Sync",
+                    modifier = Modifier
+                        .clickable {
+                            lowBatteryPopupDismissed = true
+                            drawerOpen = false
+                            route = Route.Sync
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    fontFamily = Obs.mono,
+                    fontSize = 12.sp,
+                    color = colors.ink,
+                )
+            },
+            dismissButton = {
+                Text(
+                    "Later",
+                    modifier = Modifier
+                        .clickable { lowBatteryPopupDismissed = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    fontFamily = Obs.mono,
+                    fontSize = 12.sp,
+                    color = colors.muted,
+                )
+            },
+        )
+    }
     }
 }

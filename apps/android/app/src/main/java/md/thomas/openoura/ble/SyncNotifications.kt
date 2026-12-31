@@ -81,6 +81,7 @@ enum class BatteryAlertAction {
 object BatteryAlerts {
     const val LOW_THRESHOLD_PCT = 20
     const val CRITICAL_THRESHOLD_PCT = 10
+    const val POPUP_THRESHOLD_PCT = 10
     const val RESET_THRESHOLD_PCT = 25
     const val REMIND_COOLDOWN_MS = 4L * 60 * 60 * 1000
     const val DEFAULT_QUIET_START_HOUR = 22
@@ -89,6 +90,13 @@ object BatteryAlerts {
     const val NOTIFICATION_ID = 2
     private const val CHANNEL = "ring-battery"
     private const val FUTURE_JITTER_MS = 5L * 60 * 1000
+
+    /** True when the in-app "Charge your Oura Ring" popup should be shown (< 10% and not charging). */
+    internal fun shouldShowLowBatteryPopup(
+        batteryPct: Int?,
+        charging: Boolean,
+        dismissedForSession: Boolean,
+    ): Boolean = batteryPct != null && !charging && !dismissedForSession && batteryPct < POPUP_THRESHOLD_PCT
 
     internal fun isInMinuteWindow(nowMin: Int, startMin: Int, endMin: Int): Boolean {
         val n = ((nowMin % 1440) + 1440) % 1440
