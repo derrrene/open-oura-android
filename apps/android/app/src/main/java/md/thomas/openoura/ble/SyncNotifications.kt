@@ -14,9 +14,9 @@ import androidx.core.content.ContextCompat
 import androidx.work.ForegroundInfo
 import md.thomas.openoura.MainActivity
 import md.thomas.openoura.R
-import md.thomas.openoura.data.NightRow
+import md.thomas.openoura.store.DB
 import md.thomas.openoura.store.Prefs
-import md.thomas.openoura.store.SummaryCache
+import uniffi.oura_core.lastAsleepUnix
 import java.time.LocalTime
 
 /**
@@ -85,9 +85,10 @@ object BatteryAlerts {
     const val REMIND_COOLDOWN_MS = 4L * 60 * 60 * 1000
     const val DEFAULT_QUIET_START_HOUR = 22
     const val DEFAULT_QUIET_END_HOUR = 7
+    const val ASLEEP_GRACE_MS = 60L * 60 * 1000
     const val NOTIFICATION_ID = 2
     private const val CHANNEL = "ring-battery"
-    private const val SLEEP_BUFFER_MIN = 15
+    private const val FUTURE_JITTER_MS = 5L * 60 * 1000
 
     internal fun isInMinuteWindow(nowMin: Int, startMin: Int, endMin: Int): Boolean {
         val n = ((nowMin % 1440) + 1440) % 1440
@@ -105,32 +106,11 @@ object BatteryAlerts {
         interruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
             interruptionFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
 
-    private fun parseHm(hm: String?): Int? {
-        if (hm.isNullOrBlank()) return null
-        val parts = hm.trim().split(":")
-        val h = parts.getOrNull(0)?.toIntOrNull() ?: return null
-        val m = parts.getOrNull(1)?.toIntOrNull() ?: return null
-        if (h !in 0..23 || m !in 0..59) return null
-        return h * 60 + m
-    }
-
-    /**
-     * Computes the user's recent typical sleep window (startMinOfDay, endMinOfDay) from
-     * up to the 7 most recent nights, padded by ±15 min. Uses a 6:00 PM anchor so
-     * bedtimes spanning midnight (e.g. 11:30 PM and 12:15 AM) sort properly.
-     */
-    internal fun typicalSleepWindowMinutes(nights: List<NightRow>): Pair<Int, Int>? {
-        val recent = nights.takeLast(7).mapNotNull { n ->
-            val s = parseHm(n.start) ?: return@mapNotNull null
-            val e = parseHm(n.end) ?: return@mapNotNull null
-            s to e
-        }
-        if (recent.isEmpty()) return null
-        val bedOffsets = recent.map { (s, _) -> ((s - 18 * 60) % 1440 + 1440) % 1440 }.sorted()
-        val wakeOffsets = recent.map { (_, e) -> ((e - 18 * 60) % 1440 + 1440) % 1440 }.sorted()
-        val medBed = (18 * 60 + bedOffsets[bedOffsets.size / 2] - SLEEP_BUFFER_MIN + 1440) % 1440
-        val medWake = (18 * 60 + wakeOffsets[wakeOffsets.size / 2] + SLEEP_BUFFER_MIN) % 1440
-        return medBed to medWake
+    /** True while the ring last confirmed sleep within the past +1 hour (+5 min clock jitter). */
+    internal fun isRecentlyAsleep(lastAsleepUnixSec: Long, nowMs: Long): Boolean {
+        if (lastAsleepUnixSec <= 0L) return false
+        val elapsedMs = nowMs - lastAsleepUnixSec * 1000L
+        return elapsedMs in -FUTURE_JITTER_MS..ASLEEP_GRACE_MS
     }
 
     internal fun decideAction(
@@ -141,7 +121,7 @@ object BatteryAlerts {
         lastNotifiedPct: Int,
         nowMs: Long,
         inQuietHours: Boolean = false,
-        inSleepWindow: Boolean = false,
+        ringAsleepOrRecent: Boolean = false,
         dndActive: Boolean = false,
     ): BatteryAlertAction {
         if (!alertsEnabled || charging || batteryPct > RESET_THRESHOLD_PCT) {
@@ -150,7 +130,7 @@ object BatteryAlerts {
         if (batteryPct > LOW_THRESHOLD_PCT) {
             return BatteryAlertAction.NONE
         }
-        if (dndActive || inQuietHours || inSleepWindow) {
+        if (dndActive || inQuietHours || ringAsleepOrRecent) {
             return BatteryAlertAction.DEFER
         }
         if (batteryPct <= CRITICAL_THRESHOLD_PCT &&
@@ -184,14 +164,18 @@ object BatteryAlerts {
         context: Context,
         batteryPct: Int,
         charging: Boolean,
+        lastAsleepUnixSec: Long? = null,
         nowMs: Long = System.currentTimeMillis(),
     ) {
         val prefs = Prefs.of(context)
         val clamped = batteryPct.coerceIn(0, 100)
-        prefs.edit()
+        val editor = prefs.edit()
             .putInt(Prefs.LAST_BATTERY_PCT, clamped)
             .putBoolean(Prefs.LAST_BATTERY_CHARGING, charging)
-            .apply()
+        if (lastAsleepUnixSec != null && lastAsleepUnixSec > 0L) {
+            editor.putLong(Prefs.LAST_ASLEEP_UNIX, lastAsleepUnixSec)
+        }
+        editor.apply()
 
         val nowLocal = LocalTime.now()
         val nowMin = nowLocal.hour * 60 + nowLocal.minute
@@ -199,10 +183,15 @@ object BatteryAlerts {
         val quietEnd = prefs.getInt(Prefs.QUIET_END_HOUR, DEFAULT_QUIET_END_HOUR).coerceIn(0, 23)
         val inQuietHours = isInMinuteWindow(nowMin, quietStart * 60, quietEnd * 60)
 
-        val recentNights = SummaryCache.load(context)?.nights.orEmpty()
-        val inSleepWindow = typicalSleepWindowMinutes(recentNights)
-            ?.let { (s, e) -> isInMinuteWindow(nowMin, s, e) }
-            ?: false
+        var asleepUnix = lastAsleepUnixSec?.takeIf { it > 0L }
+            ?: prefs.getLong(Prefs.LAST_ASLEEP_UNIX, 0L)
+        if (asleepUnix <= 0L) {
+            asleepUnix = runCatching { lastAsleepUnix(DB.readPath(context)) }.getOrNull() ?: 0L
+            if (asleepUnix > 0L) {
+                prefs.edit().putLong(Prefs.LAST_ASLEEP_UNIX, asleepUnix).apply()
+            }
+        }
+        val ringAsleepOrRecent = isRecentlyAsleep(asleepUnix, nowMs)
 
         val dndActive = runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)
@@ -217,7 +206,7 @@ object BatteryAlerts {
             lastNotifiedPct = prefs.getInt(Prefs.LOW_BATTERY_NOTIFIED_PCT, -1),
             nowMs = nowMs,
             inQuietHours = inQuietHours,
-            inSleepWindow = inSleepWindow,
+            ringAsleepOrRecent = ringAsleepOrRecent,
             dndActive = dndActive,
         )
 

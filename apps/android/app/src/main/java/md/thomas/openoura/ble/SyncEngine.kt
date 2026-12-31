@@ -259,8 +259,16 @@ class SyncEngine(private val context: Context) {
                         )
                     }
                     RingKeyStore.save(context, key)
+                    report.lastAsleepUnix?.takeIf { it > 0L }?.let { asleep ->
+                        Prefs.of(context).edit().putLong(Prefs.LAST_ASLEEP_UNIX, asleep).apply()
+                    }
                     report.batteryPct?.let { pct ->
-                        BatteryAlerts.evaluateAndNotify(context, pct.toInt(), report.charging)
+                        BatteryAlerts.evaluateAndNotify(
+                            context = context,
+                            batteryPct = pct.toInt(),
+                            charging = report.charging,
+                            lastAsleepUnixSec = report.lastAsleepUnix,
+                        )
                     }
                     val completedAt = System.currentTimeMillis()
                     Prefs.of(context).edit()

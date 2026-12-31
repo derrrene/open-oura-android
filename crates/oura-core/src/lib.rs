@@ -86,6 +86,103 @@ pub fn backup_database(db_path: String, dest_path: String) -> Result<u64, SyncEr
         .map_err(|e| SyncError::Failed(format!("backup written but unreadable: {e}")))
 }
 
+/// Return the latest Unix timestamp (seconds) where the ring reported confirmed
+/// sleep (`0x6a` `sleep_period_information_2` with `sleep_state == 1`, requiring at
+/// least two samples within 10 min) or a `0x76` `bedtime_period` end timestamp.
+#[uniffi::export]
+pub fn last_asleep_unix(db_path: String) -> Option<i64> {
+    last_ring_asleep_unix(&db_path)
+}
+
+fn last_ring_asleep_unix(db_path: &str) -> Option<i64> {
+    use rusqlite::OpenFlags;
+    let conn = rusqlite::Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )
+    .ok()?;
+    let all = clock_rows(&conn).ok()?;
+    let clock = oura_summary::ring_time::RingClock::from_events(&all);
+    let resolve = |ds: i64, cu: i64| -> Option<i64> {
+        let u = clock.unix_s(ds, cu);
+        if u.is_finite() && u > 0.0 {
+            Some(u.round() as i64)
+        } else {
+            None
+        }
+    };
+
+    // Check 1: confirmed `sleep_period_information_2` (0x6a = 106) with `sleep_state == 1`.
+    let mut asleep_ts: Vec<i64> = Vec::new();
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT ring_timestamp, captured_unix, decoded_json FROM events \
+         WHERE tag = 106 AND decoded_json IS NOT NULL \
+         ORDER BY captured_unix DESC, id DESC LIMIT 200",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        }) {
+            for row in rows.flatten() {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&row.2) {
+                    if v["sleep_state"].as_i64() == Some(1) {
+                        let ts = resolve(row.0, row.1).unwrap_or(row.1);
+                        if ts > 0 {
+                            asleep_ts.push(ts);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let confirmed_asleep = asleep_ts
+        .iter()
+        .copied()
+        .filter(|&t| {
+            asleep_ts
+                .iter()
+                .any(|&other| other != t && (other - t).abs() <= 600)
+        })
+        .max();
+
+    // Check 2: `bedtime_period` (0x76 = 118) end timestamp.
+    let mut latest_bedtime_end: Option<i64> = None;
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT ring_timestamp, captured_unix, decoded_json FROM events \
+         WHERE tag = 118 AND decoded_json IS NOT NULL \
+         ORDER BY captured_unix DESC, id DESC LIMIT 10",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        }) {
+            for row in rows.flatten() {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&row.2) {
+                    if let Some(end_ds) = v["bedtime_end_ds"].as_i64() {
+                        if let Some(end_unix) = resolve(end_ds, row.1) {
+                            latest_bedtime_end =
+                                Some(latest_bedtime_end.map_or(end_unix, |m| m.max(end_unix)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    match (confirmed_asleep, latest_bedtime_end) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
 /// Every decoded event the ring has sent, newest first — the raw-data browser and
 /// the debug charts behind it.
 ///
@@ -301,6 +398,7 @@ pub struct SyncReport {
     pub next_cursor: u32,
     pub battery_pct: Option<u8>,
     pub charging: bool,
+    pub last_asleep_unix: Option<i64>,
 }
 
 /// What a successful [`RingSession::pair`] installed.
@@ -1145,6 +1243,8 @@ impl RingSession {
                 progress.on_progress(format!("phone anchor not saved: {error}"), 0, 0);
             }
         }
+        drop(store);
+        let last_asleep_unix = last_ring_asleep_unix(&db_path);
         Ok(SyncReport {
             serial,
             events_synced: outcome.events_synced,
@@ -1152,6 +1252,7 @@ impl RingSession {
             next_cursor: outcome.next_cursor,
             battery_pct: bat.as_ref().map(|b| b.percent),
             charging: bat.as_ref().map(|b| b.charging_progress > 0).unwrap_or(false),
+            last_asleep_unix,
         })
     }
 }
@@ -1596,6 +1697,60 @@ mod raw_event_tests {
         assert!(matches!(err, SyncError::Storage { checkpoint: 202, .. }), "{err:?}");
         // Cursor in SQLite must still be 202 (batch 1), NOT 204 (batch 2)!
         assert_eq!(store2.lock().unwrap().cursor("S1").unwrap(), 202);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn last_asleep_unix_confirms_sleep_pairs_and_rejects_single_blip() {
+        let dir = std::env::temp_dir().join(format!("oura-core-asleep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("asleep.db");
+        let _ = std::fs::remove_file(&db);
+        drop(oura_store::storage::Store::open(db.to_str().unwrap()).unwrap());
+        let conn = rusqlite::Connection::open(&db).unwrap();
+
+        // Anchor: ds=10_000 -> unix=1_800_000_000 (10 ds/s).
+        conn.execute(
+            "INSERT INTO events (serial, tag, name, ring_timestamp, body, decoded_json, captured_unix) \
+             VALUES ('S1', 66, 'time_sync_ind', 10000, X'00', ?1, 1800000000)",
+            [r#"{"unix_time":1800000000}"#],
+        )
+        .unwrap();
+
+        // Single isolated sleep_state=1 blip -> must return None (no false positive).
+        conn.execute(
+            "INSERT INTO events (serial, tag, name, ring_timestamp, body, decoded_json, captured_unix) \
+             VALUES ('S1', 106, 'sleep_period_information_2', 11000, X'00', ?1, 1800000100)",
+            [r#"{"sleep_state":1}"#],
+        )
+        .unwrap();
+        assert_eq!(last_ring_asleep_unix(db.to_str().unwrap()), None);
+
+        // Second sleep_state=1 sample 120s later (ds=12_200 -> unix=1_800_000_220) confirms sleep!
+        conn.execute(
+            "INSERT INTO events (serial, tag, name, ring_timestamp, body, decoded_json, captured_unix) \
+             VALUES ('S1', 106, 'sleep_period_information_2', 12200, X'00', ?1, 1800000220)",
+            [r#"{"sleep_state":1}"#],
+        )
+        .unwrap();
+        assert_eq!(
+            last_ring_asleep_unix(db.to_str().unwrap()),
+            Some(1_800_000_220)
+        );
+
+        // Later bedtime_period end (end_ds=20_000 -> unix=1_800_001_000) supersedes it.
+        conn.execute(
+            "INSERT INTO events (serial, tag, name, ring_timestamp, body, decoded_json, captured_unix) \
+             VALUES ('S1', 118, 'bedtime_period', 20000, X'00', ?1, 1800001000)",
+            [r#"{"bedtime_start_ds":11000,"bedtime_end_ds":20000}"#],
+        )
+        .unwrap();
+        assert_eq!(
+            last_ring_asleep_unix(db.to_str().unwrap()),
+            Some(1_800_001_000)
+        );
+
+        drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

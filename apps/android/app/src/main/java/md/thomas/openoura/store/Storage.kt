@@ -185,6 +185,7 @@ object Prefs {
     const val LOW_BATTERY_NOTIFIED_PCT = "ring.low-battery-notified-pct"
     const val QUIET_START_HOUR = "ring.quiet-start-hour"
     const val QUIET_END_HOUR = "ring.quiet-end-hour"
+    const val LAST_ASLEEP_UNIX = "ring.last-asleep-unix"
     const val HEALTH_EXPORT_ENABLED = "health.export.enabled"
     const val HEALTH_EXPORT_FP = "health.export.fp"
 

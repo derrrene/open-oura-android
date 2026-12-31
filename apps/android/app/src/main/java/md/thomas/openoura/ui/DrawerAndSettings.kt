@@ -531,8 +531,9 @@ fun SettingsScreen(ring: RingSync, onBack: () -> Unit) {
                 }
             }
             Text(
-                "Silenced during bedtime quiet hours, your recent sleep schedule, and Android " +
-                    "Do Not Disturb. Alerts deliver on the next sync after waking up.",
+                "Silenced while the ring detects you are asleep (+1 hour after waking), during " +
+                    "bedtime quiet hours, and while Android Do Not Disturb is active. Alerts " +
+                    "deliver on the next sync afterward.",
                 fontFamily = Obs.prose,
                 fontSize = 12.sp,
                 color = colors.muted,

@@ -835,6 +835,8 @@ internal open class UniffiVTableCallbackInterfaceSyncProgressListener(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -900,6 +902,8 @@ internal interface UniffiLib : Library {
     fun uniffi_oura_core_fn_func_export_database(`dbPath`: RustBuffer.ByValue,`outPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_oura_core_fn_func_hourly_hr_json(`dbPath`: RustBuffer.ByValue,`tzOffset`: Long,`days`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_oura_core_fn_func_last_asleep_unix(`dbPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_oura_core_fn_func_quick_summary_json(`dbPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1035,6 +1039,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_oura_core_checksum_func_hourly_hr_json(
     ): Short
+    fun uniffi_oura_core_checksum_func_last_asleep_unix(
+    ): Short
     fun uniffi_oura_core_checksum_func_quick_summary_json(
     ): Short
     fun uniffi_oura_core_checksum_func_research_export(
@@ -1107,6 +1113,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_oura_core_checksum_func_hourly_hr_json() != 21410.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_oura_core_checksum_func_last_asleep_unix() != 36157.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_oura_core_checksum_func_quick_summary_json() != 3685.toShort()) {
@@ -2254,7 +2263,8 @@ data class SyncReport (
     var `inserted`: kotlin.UInt, 
     var `nextCursor`: kotlin.UInt, 
     var `batteryPct`: kotlin.UByte?, 
-    var `charging`: kotlin.Boolean
+    var `charging`: kotlin.Boolean, 
+    var `lastAsleepUnix`: kotlin.Long?
 ) {
     
     companion object
@@ -2272,6 +2282,7 @@ public object FfiConverterTypeSyncReport: FfiConverterRustBuffer<SyncReport> {
             FfiConverterUInt.read(buf),
             FfiConverterOptionalUByte.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalLong.read(buf),
         )
     }
 
@@ -2281,7 +2292,8 @@ public object FfiConverterTypeSyncReport: FfiConverterRustBuffer<SyncReport> {
             FfiConverterUInt.allocationSize(value.`inserted`) +
             FfiConverterUInt.allocationSize(value.`nextCursor`) +
             FfiConverterOptionalUByte.allocationSize(value.`batteryPct`) +
-            FfiConverterBoolean.allocationSize(value.`charging`)
+            FfiConverterBoolean.allocationSize(value.`charging`) +
+            FfiConverterOptionalLong.allocationSize(value.`lastAsleepUnix`)
     )
 
     override fun write(value: SyncReport, buf: ByteBuffer) {
@@ -2291,6 +2303,7 @@ public object FfiConverterTypeSyncReport: FfiConverterRustBuffer<SyncReport> {
             FfiConverterUInt.write(value.`nextCursor`, buf)
             FfiConverterOptionalUByte.write(value.`batteryPct`, buf)
             FfiConverterBoolean.write(value.`charging`, buf)
+            FfiConverterOptionalLong.write(value.`lastAsleepUnix`, buf)
     }
 }
 
@@ -2711,6 +2724,38 @@ public object FfiConverterOptionalUShort: FfiConverterRustBuffer<kotlin.UShort?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
+    override fun read(buf: ByteBuffer): kotlin.Long? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterLong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Long?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterLong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Long?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterLong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
@@ -2941,6 +2986,20 @@ public object FfiConverterSequenceTypeFeatureModeInfo: FfiConverterRustBuffer<Li
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_oura_core_fn_func_hourly_hr_json(
         FfiConverterString.lower(`dbPath`),FfiConverterLong.lower(`tzOffset`),FfiConverterUInt.lower(`days`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Return the latest Unix timestamp (seconds) where the ring reported confirmed
+         * sleep (`0x6a` `sleep_period_information_2` with `sleep_state == 1`, requiring at
+         * least two samples within 10 min) or a `0x76` `bedtime_period` end timestamp.
+         */ fun `lastAsleepUnix`(`dbPath`: kotlin.String): kotlin.Long? {
+            return FfiConverterOptionalLong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_oura_core_fn_func_last_asleep_unix(
+        FfiConverterString.lower(`dbPath`),_status)
 }
     )
     }
